@@ -1,7 +1,8 @@
-
 import streamlit as st
 import pandas as pd
+import numpy as np
 import joblib
+import os
 
 st.set_page_config(page_title='AMR Mutation Simulator (Advanced)', layout='centered')
 st.title('AMR Mutation Simulator — Advanced Demo')
@@ -11,27 +12,50 @@ Predict antibiotic resistance probability for bacterial proteins based on mutati
 **Note:** This is a demo pipeline. Replace synthetic model and data with real datasets (CARD, PDB) for research-grade results.
 ''')
 
+# Deployment-friendly paths
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+model_path = os.path.join(BASE_DIR, 'model.joblib')
+sample_path = os.path.join(BASE_DIR, 'sample_data.csv')
+
 # Load model
-model_data = joblib.load('model.joblib')
-model = model_data['model']
-features = model_data['features']
+try:
+    model_data = joblib.load(model_path)
+    model = model_data['model']
+    features = model_data['features']
+except Exception as e:
+    st.error(f"Model file missing or corrupted: {e}")
+    st.stop()
 
 st.sidebar.header('Input Protein Features')
-protein_length = st.sidebar.number_input('Protein length (aa)', min_value=10, max_value=5000, value=300)
-num_mutations = st.sidebar.number_input('Number of mutations', min_value=0, max_value=100, value=3)
-hydrophobicity = st.sidebar.slider('Avg hydrophobicity (-1 to 1)', -1.0, 1.0, 0.0)
+
+# Flexible numerical input
+def input_number(label, default, min_val=None, max_val=None, step=None):
+    return st.sidebar.number_input(
+        label, value=float(default), min_value=min_val, max_value=max_val, step=step, format="%.4f"
+    )
+
+protein_length = input_number('Protein length (aa)', 300, 10, 5000)
+num_mutations = input_number('Number of mutations', 3, 0, 100)
+hydrophobicity = st.sidebar.slider('Avg hydrophobicity (-1 to 1)', -1.0, 1.0, 0.0, 0.01)
 
 uploaded_file = st.sidebar.file_uploader("Upload CSV with mutation data (optional)", type="csv")
 
 if uploaded_file:
-    df_input = pd.read_csv(uploaded_file)
-    predictions = model.predict_proba(df_input[features])[:,1]
-    df_input['resistance_prob'] = predictions
-    st.subheader("Predictions for uploaded file")
-    st.dataframe(df_input)
-    st.download_button("Download results as CSV", df_input.to_csv(index=False), file_name="predictions.csv")
+    try:
+        df_input = pd.read_csv(uploaded_file)
+        for feat in features:
+            if feat not in df_input.columns:
+                st.error(f"Uploaded CSV must contain column: {feat}")
+                st.stop()
+        predictions = model.predict_proba(df_input[features].astype(float))[:,1]
+        df_input['resistance_prob'] = predictions
+        st.subheader("Predictions for uploaded file")
+        st.dataframe(df_input)
+        st.download_button("Download results as CSV", df_input.to_csv(index=False), file_name="predictions.csv")
+    except Exception as e:
+        st.error(f"Error processing uploaded file: {e}")
 else:
-    X = [[protein_length, num_mutations, hydrophobicity]]
+    X = np.array([[protein_length, num_mutations, hydrophobicity]], dtype=float)
     prob = model.predict_proba(X)[0][1]
     pred = model.predict(X)[0]
     st.subheader("Prediction Result")
@@ -40,8 +64,11 @@ else:
 
 st.markdown('---')
 st.header('Sample Dataset (Demo)')
-sample_df = pd.read_csv('sample_data.csv')
-st.dataframe(sample_df.head(10))
+try:
+    sample_df = pd.read_csv(sample_path)
+    st.dataframe(sample_df.head(10))
+except Exception as e:
+    st.warning(f"Sample data not found: {e}")
 
 st.markdown('''
 ## How to run
